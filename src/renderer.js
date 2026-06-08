@@ -8,15 +8,29 @@ const STAR_VERTEX_SHADER = `#version 300 es
   uniform float uPointScale;
   
   out vec3 vColor;
+  out float vMag;
+  out float vBrightness;
   
   void main() {
     vec4 viewPos = uView * vec4(aPosition, 1.0);
     gl_Position = uProjection * viewPos;
     
-    float baseSize = 2.0 + pow(1.8, 5.5 - aMag);
-    gl_PointSize = baseSize * uPointScale;
+    float mag = clamp(aMag, -2.0, 8.0);
+    
+    float normalizedMag = (mag + 2.0) / 10.0;
+    float brightness = 1.0 - normalizedMag;
+    brightness = clamp(brightness, 0.0, 1.0);
+    
+    float minSize = 1.5;
+    float maxSize = 32.0;
+    float sizeFactor = pow(brightness, 2.2);
+    float pointSize = minSize + sizeFactor * (maxSize - minSize);
+    
+    gl_PointSize = pointSize * uPointScale;
     
     vColor = aColor;
+    vMag = mag;
+    vBrightness = brightness;
   }
 `;
 
@@ -24,6 +38,8 @@ const STAR_FRAGMENT_SHADER = `#version 300 es
   precision highp float;
   
   in vec3 vColor;
+  in float vMag;
+  in float vBrightness;
   out vec4 outColor;
   
   void main() {
@@ -34,13 +50,34 @@ const STAR_FRAGMENT_SHADER = `#version 300 es
       discard;
     }
     
-    float alpha = 1.0 - smoothstep(0.0, 0.5, dist);
-    alpha = pow(alpha, 1.5);
+    float brightness = vBrightness;
     
-    float core = 1.0 - smoothstep(0.0, 0.15, dist);
-    vec3 color = vColor * (0.7 + core * 0.5);
+    float core = 1.0 - smoothstep(0.0, 0.12, dist);
+    float midGlow = 1.0 - smoothstep(0.08, 0.35, dist);
+    float outerGlow = 1.0 - smoothstep(0.25, 0.5, dist);
     
-    outColor = vec4(color, alpha);
+    float brightFactor = pow(brightness, 1.5);
+    
+    float coreIntensity = 0.6 + core * 0.7 * brightFactor;
+    float midIntensity = midGlow * 0.45 * brightFactor;
+    float outerIntensity = outerGlow * 0.2 * brightFactor;
+    
+    float totalIntensity = coreIntensity + midIntensity + outerIntensity;
+    
+    float minAlpha = 0.3;
+    float maxAlpha = 1.0;
+    float alphaFactor = minAlpha + brightness * brightness * (maxAlpha - minAlpha);
+    
+    float minColor = 0.3;
+    float maxColor = 1.25;
+    float colorFactor = minColor + brightness * brightness * (maxColor - minColor);
+    
+    vec3 finalColor = vColor * totalIntensity * colorFactor;
+    
+    float alphaBase = 1.0 - smoothstep(0.0, 0.5, dist);
+    float finalAlpha = alphaBase * alphaFactor;
+    
+    outColor = vec4(finalColor, finalAlpha);
   }
 `;
 
@@ -69,17 +106,8 @@ const LINE_FRAGMENT_SHADER = `#version 300 es
 export class WebGLRenderer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.gl = canvas.getContext('webgl2', { 
-      antialias: true,
-      alpha: false,
-      preserveDrawingBuffer: false
-    });
+    this.gl = null;
     
-    if (!this.gl) {
-      throw new Error('WebGL 2.0 is not supported');
-    }
-    
-    this.gl = this.gl;
     this.starProgram = null;
     this.lineProgram = null;
     
@@ -96,7 +124,40 @@ export class WebGLRenderer {
     this.viewMatrix = null;
     this.pointScale = 1.0;
     
+    this._initGL();
+    
+    if (!this.gl) {
+      throw new Error('WebGL 2.0 is not supported by your browser');
+    }
+    
     this._init();
+    this._logGLInfo();
+  }
+  
+  _initGL() {
+    this.gl = this.canvas.getContext('webgl2');
+    
+    if (!this.gl) {
+      this.gl = this.canvas.getContext('experimental-webgl2');
+    }
+  }
+  
+  _logGLInfo() {
+    const gl = this.gl;
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    
+    let renderer = gl.getParameter(gl.RENDERER);
+    let vendor = gl.getParameter(gl.VENDOR);
+    
+    if (debugInfo) {
+      renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+      vendor = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL);
+    }
+    
+    console.log('WebGL 2.0 Renderer:', renderer);
+    console.log('WebGL Vendor:', vendor);
+    console.log('WebGL Version:', gl.getParameter(gl.VERSION));
+    console.log('GLSL Version:', gl.getParameter(gl.SHADING_LANGUAGE_VERSION));
   }
   
   _init() {
@@ -269,6 +330,8 @@ export class WebGLRenderer {
   }
   
   render(options = {}) {
+    if (!this.gl) return;
+    
     const gl = this.gl;
     
     this.resize();
@@ -285,7 +348,7 @@ export class WebGLRenderer {
   _renderStars() {
     const gl = this.gl;
     
-    if (!this.starCount) return;
+    if (!this.starCount || !this.starProgram || !this.starVao) return;
     
     gl.useProgram(this.starProgram);
     gl.bindVertexArray(this.starVao);
@@ -307,6 +370,8 @@ export class WebGLRenderer {
   _renderLines(options) {
     const gl = this.gl;
     
+    if (!this.lineProgram) return;
+    
     gl.useProgram(this.lineProgram);
     
     const projectionLoc = gl.getUniformLocation(this.lineProgram, 'uProjection');
@@ -321,6 +386,8 @@ export class WebGLRenderer {
       if (index === 0 && options.showConstellationLines === false) return;
       if (index === 1 && options.showGrid === false) return;
       if (index === 2 && options.showBoundary === false) return;
+      
+      if (!lineInfo.vao) return;
       
       gl.bindVertexArray(lineInfo.vao);
       gl.uniform4fv(colorLoc, lineInfo.color);

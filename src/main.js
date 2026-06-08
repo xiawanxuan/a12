@@ -325,6 +325,12 @@ class StarMapApp {
   _animate(timestamp) {
     requestAnimationFrame((t) => this._animate(t));
     
+    if (!timestamp) return;
+    
+    if (!this.stats.lastFpsTime) {
+      this.stats.lastFpsTime = timestamp;
+    }
+    
     this.stats.frameCount++;
     if (timestamp - this.stats.lastFpsTime >= 1000) {
       this.stats.fps = this.stats.frameCount * 1000 / (timestamp - this.stats.lastFpsTime);
@@ -338,5 +344,5 @@ class StarMapApp {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  new StarMapApp();
+  window.app = new StarMapApp();
 });
