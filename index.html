@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>天文星图 - WebGL 实时渲染系统</title>
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+  
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <canvas id="starCanvas"></canvas>
+  
+  <div class="top-bar">
+    <div class="title">✦ STELLAR MAP ✦</div>
+    <div class="info-display">
+      <div class="info-item">
+        <span class="info-label">赤经 RA</span>
+        <span class="info-value" id="raValue">0h 0m</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">赤纬 Dec</span>
+        <span class="info-value" id="decValue">+0.00°</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">视场 FOV</span>
+        <span class="info-value" id="fovValue">60.0°</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">恒星时 LST</span>
+        <span class="info-value" id="lstValue">0h 0m</span>
+      </div>
+    </div>
+  </div>
+  
+  <div class="control-panel">
+    <div class="panel-section">
+      <div class="panel-title">时间控制</div>
+      <div class="time-display">
+        <div class="time-date" id="dateDisplay">2024-01-01</div>
+        <div class="time-clock" id="timeDisplay">00:00:00</div>
+      </div>
+      
+      <div class="time-controls">
+        <button class="btn btn-primary" id="playPauseBtn">▶ 播放</button>
+        <button class="btn" id="resetTimeBtn">⟲ 重置</button>
+      </div>
+      
+      <div class="speed-control">
+        <div class="speed-label">
+          <span>播放速度</span>
+          <span class="speed-value" id="speedValue">1x</span>
+        </div>
+        <input type="range" id="speedSlider" min="1" max="1000" value="1" step="1">
+      </div>
+    </div>
+    
+    <div class="panel-section">
+      <div class="panel-title">日期设置</div>
+      <input type="datetime-local" id="dateTimeInput">
+    </div>
+    
+    <div class="panel-section">
+      <div class="panel-title">视角控制</div>
+      <button class="btn" id="resetViewBtn" style="width: 100%;">⟲ 重置视角</button>
+    </div>
+  </div>
+  
+  <div class="options-panel">
+    <div class="panel-section">
+      <div class="panel-title">显示选项</div>
+      
+      <div class="option-item">
+        <span class="option-label">恒星</span>
+        <div class="toggle active" data-option="showStars"></div>
+      </div>
+      
+      <div class="option-item">
+        <span class="option-label">星座连线</span>
+        <div class="toggle active" data-option="showConstellationLines"></div>
+      </div>
+      
+      <div class="option-item">
+        <span class="option-label">天球网格</span>
+        <div class="toggle" data-option="showGrid"></div>
+      </div>
+      
+      <div class="option-item">
+        <span class="option-label">星座边界</span>
+        <div class="toggle" data-option="showBoundary"></div>
+      </div>
+    </div>
+  </div>
+  
+  <div class="bottom-bar">
+    <div class="stats">
+      <div class="stat-item">
+        <span class="stat-label">恒星数量:</span>
+        <span class="stat-value" id="starCount">0</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">帧率:</span>
+        <span class="stat-value" id="fpsValue">0 fps</span>
+      </div>
+    </div>
+    <div class="hint">
+      拖拽旋转 · 滚轮缩放 · 触屏支持
+    </div>
+  </div>
+  
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
