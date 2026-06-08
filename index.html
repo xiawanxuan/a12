@@ -92,6 +92,16 @@
         <span class="option-label">星座边界</span>
         <div class="toggle" data-option="showBoundary"></div>
       </div>
+      
+      <div class="option-item">
+        <span class="option-label">行星</span>
+        <div class="toggle active" data-option="showPlanets"></div>
+      </div>
+      
+      <div class="option-item">
+        <span class="option-label">行星轨道</span>
+        <div class="toggle active" data-option="showOrbits"></div>
+      </div>
     </div>
   </div>
   
@@ -108,6 +118,15 @@
     </div>
     <div class="hint">
       拖拽旋转 · 滚轮缩放 · 触屏支持
+    </div>
+  </div>
+  
+  <div class="info-popup" id="infoPopup" style="display: none;">
+    <div class="info-popup-header">
+      <span class="info-popup-title" id="popupTitle">天体信息</span>
+      <button class="info-popup-close" id="popupClose">×</button>
+    </div>
+    <div class="info-popup-body" id="popupBody">
     </div>
   </div>
   

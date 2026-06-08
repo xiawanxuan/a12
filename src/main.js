@@ -6,6 +6,11 @@ import {
   generateGridLines,
   CONSTELLATIONS 
 } from './starData.js';
+import {
+  getPlanets,
+  getAllPlanetOrbits,
+  getPlanetList
+} from './planetData.js';
 import { 
   computeStarPositions, 
   computeLinePositions,
@@ -15,7 +20,9 @@ import {
   hour2rad,
   rad2hour,
   rad2deg,
-  DEG2RAD
+  deg2rad,
+  DEG2RAD,
+  cartesianToRaDec
 } from './coordinate.js';
 import { OrbitControls, TimeController } from './controls.js';
 
@@ -31,11 +38,17 @@ class StarMapApp {
     this.constellationLines = [];
     this.gridLines = [];
     
+    this.planets = [];
+    this.planetList = [];
+    this.planetOrbits = [];
+    
     this.options = {
       showStars: true,
       showConstellationLines: true,
       showGrid: false,
-      showBoundary: false
+      showBoundary: false,
+      showPlanets: true,
+      showOrbits: true
     };
     
     this.stats = {
@@ -43,6 +56,12 @@ class StarMapApp {
       fps: 0,
       lastFpsTime: 0,
       frameCount: 0
+    };
+    
+    this.popup = {
+      visible: false,
+      target: null,
+      element: null
     };
     
     this._init();
@@ -57,6 +76,7 @@ class StarMapApp {
       this._setupEventListeners();
       this._updateStarPositions();
       this._updateLinePositions();
+      this._updatePlanetPositions();
       this._animate();
     } catch (error) {
       console.error('Initialization error:', error);
@@ -86,8 +106,12 @@ class StarMapApp {
     
     this.gridLines = generateGridLines();
     
+    this.planetList = getPlanetList();
+    this.planetOrbits = getAllPlanetOrbits();
+    
     this._buildConstellationLineData();
     this._buildGridLineData();
+    this._buildOrbitData();
   }
   
   _buildConstellationLineData() {
@@ -112,6 +136,13 @@ class StarMapApp {
       for (let i = 0; i < line.length - 1; i++) {
         this.gridLineSegments.push(line[i], line[i + 1]);
       }
+    });
+  }
+  
+  _buildOrbitData() {
+    this.planetOrbits.forEach(orbit => {
+      const color = [...orbit.color, 0.3];
+      this.renderer.addOrbit(orbit.points, color, 0.8);
     });
   }
   
@@ -171,6 +202,21 @@ class StarMapApp {
       this.timeController.reset();
       this._updateDateTimeInput();
     });
+    
+    this.canvas.addEventListener('click', (e) => this._onCanvasClick(e));
+    
+    document.getElementById('popupClose').addEventListener('click', () => {
+      this._hidePopup();
+    });
+    
+    document.addEventListener('click', (e) => {
+      if (this.popup.visible) {
+        const popup = document.getElementById('infoPopup');
+        if (!popup.contains(e.target) && e.target !== this.canvas) {
+          this._hidePopup();
+        }
+      }
+    });
   }
   
   _toggleOption(option, element) {
@@ -201,8 +247,23 @@ class StarMapApp {
   _onTimeChange() {
     this._updateStarPositions();
     this._updateLinePositions();
+    this._updatePlanetPositions();
     this._updateTimeDisplay();
     this._updateDateTimeInput();
+  }
+  
+  _updatePlanetPositions() {
+    const date = this.timeController.getDate();
+    this.planets = getPlanets(date);
+    this.renderer.setPlanetData(this.planets);
+    
+    if (this.popup.visible && this.popup.target && this.popup.target.type === 'planet') {
+      const planet = this.planets.find(p => p.id === this.popup.target.id);
+      if (planet) {
+        this.popup.target = { ...this.popup.target, ...planet };
+        this._updatePopupPosition();
+      }
+    }
   }
   
   _updateStarPositions() {
@@ -320,6 +381,379 @@ class StarMapApp {
       <p>${message}</p>
     `;
     document.body.appendChild(errorDiv);
+  }
+  
+  _onCanvasClick(e) {
+    if (this.controls.isDragging) return;
+    
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    
+    const target = this._pickObject(x, y);
+    
+    if (target) {
+      this._showPopup(target, e.clientX, e.clientY);
+    } else {
+      this._hidePopup();
+    }
+  }
+  
+  _pickObject(clickX, clickY) {
+    const dpr = window.devicePixelRatio || 1;
+    const canvasWidth = this.canvas.clientWidth;
+    const canvasHeight = this.canvas.clientHeight;
+    
+    const ndcX = ((clickX / canvasWidth) * 2 - 1);
+    const ndcY = (1 - (clickY / canvasHeight) * 2);
+    
+    const fov = this.controls.getFov();
+    const aspect = canvasWidth / canvasHeight;
+    const tanFov = Math.tan(fov / 2);
+    
+    const rayDir = [
+      ndcX * tanFov * aspect,
+      ndcY * tanFov,
+      -1.0
+    ];
+    
+    const rayLen = Math.sqrt(rayDir[0] * rayDir[0] + rayDir[1] * rayDir[1] + rayDir[2] * rayDir[2]);
+    rayDir[0] /= rayLen;
+    rayDir[1] /= rayLen;
+    rayDir[2] /= rayLen;
+    
+    const ra = this.controls.getRa();
+    const dec = this.controls.getDec();
+    
+    const cosRa = Math.cos(ra);
+    const sinRa = Math.sin(ra);
+    const cosDec = Math.cos(dec);
+    const sinDec = Math.sin(dec);
+    
+    const forward = [-cosDec * cosRa, -sinDec, -cosDec * sinRa];
+    const right = [
+      0 * forward[2] - 1 * forward[1],
+      1 * forward[0] - 0 * forward[2],
+      0 * forward[1] - 0 * forward[0]
+    ];
+    const rightLen = Math.sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]);
+    right[0] /= rightLen; right[1] /= rightLen; right[2] /= rightLen;
+    
+    const up = [
+      forward[1] * right[2] - forward[2] * right[1],
+      forward[2] * right[0] - forward[0] * right[2],
+      forward[0] * right[1] - forward[1] * right[0]
+    ];
+    
+    const worldRayDir = [
+      right[0] * rayDir[0] + up[0] * rayDir[1] + forward[0] * rayDir[2],
+      right[1] * rayDir[0] + up[1] * rayDir[1] + forward[1] * rayDir[2],
+      right[2] * rayDir[0] + up[2] * rayDir[1] + forward[2] * rayDir[2]
+    ];
+    
+    let bestTarget = null;
+    let bestDistance = Infinity;
+    
+    if (this.options.showPlanets) {
+      for (const planet of this.planets) {
+        const dist = this._raySphereIntersection(
+          [0, 0, 0], worldRayDir,
+          [planet.x, planet.y, planet.z], 0.015
+        );
+        if (dist !== null && dist < bestDistance) {
+          bestDistance = dist;
+          bestTarget = { type: 'planet', data: planet, id: planet.id };
+        }
+      }
+    }
+    
+    if (this.options.showStars && !bestTarget) {
+      let bestStarDist = Infinity;
+      let bestStarIndex = -1;
+      
+      const threshold = 0.02;
+      
+      for (let i = 0; i < this.stars.length; i++) {
+        const star = this.stars[i];
+        
+        const { ra, dec } = this._getStarRaDec(star);
+        const cosRa2 = Math.cos(hour2rad(ra));
+        const sinRa2 = Math.sin(hour2rad(ra));
+        const cosDec2 = Math.cos(deg2rad(dec));
+        const sinDec2 = Math.sin(deg2rad(dec));
+        
+        const starPos = [
+          cosDec2 * cosRa2,
+          sinDec2,
+          cosDec2 * sinRa2
+        ];
+        
+        const dot = starPos[0] * worldRayDir[0] + starPos[1] * worldRayDir[1] + starPos[2] * worldRayDir[2];
+        const angle = Math.acos(Math.min(1, Math.max(-1, dot)));
+        
+        if (angle < threshold && angle < bestStarDist) {
+          bestStarDist = angle;
+          bestStarIndex = i;
+        }
+      }
+      
+      if (bestStarIndex >= 0) {
+        bestTarget = { type: 'star', data: this.stars[bestStarIndex], index: bestStarIndex };
+      }
+    }
+    
+    return bestTarget;
+  }
+  
+  _getStarRaDec(star) {
+    const date = this.timeController.getDate();
+    const jd = this._getJulianDate(date);
+    return this._applyPrecession(star.ra, star.dec, jd);
+  }
+  
+  _getJulianDate(date) {
+    const y = date.getUTCFullYear();
+    const m = date.getUTCMonth() + 1;
+    const d = date.getUTCDate() + date.getUTCHours() / 24 + 
+              date.getUTCMinutes() / 1440 + date.getUTCSeconds() / 86400;
+    
+    let year = y;
+    let month = m;
+    
+    if (month <= 2) {
+      year -= 1;
+      month += 12;
+    }
+    
+    const A = Math.floor(year / 100);
+    const B = 2 - A + Math.floor(A / 4);
+    
+    return Math.floor(365.25 * (year + 4716)) + 
+           Math.floor(30.6001 * (month + 1)) + 
+           d + B - 1524.5;
+  }
+  
+  _applyPrecession(ra, dec, jd) {
+    const T = (jd - 2451545.0) / 36525.0;
+    
+    const zeta = (2306.2181 * T + 0.30188 * T * T + 0.017998 * T * T * T) / 3600;
+    const z = (2306.2181 * T + 1.09468 * T * T + 0.018203 * T * T * T) / 3600;
+    const theta = (2004.3109 * T - 0.42665 * T * T - 0.041833 * T * T * T) / 3600;
+    
+    const zetaRad = deg2rad(zeta);
+    const zRad = deg2rad(z);
+    const thetaRad = deg2rad(theta);
+    
+    const raRad = hour2rad(ra);
+    const decRad = deg2rad(dec);
+    
+    const cosZeta = Math.cos(zetaRad);
+    const sinZeta = Math.sin(zetaRad);
+    const cosZ = Math.cos(zRad);
+    const sinZ = Math.sin(zRad);
+    const cosTheta = Math.cos(thetaRad);
+    const sinTheta = Math.sin(thetaRad);
+    
+    const m00 = cosZ * cosZeta - sinZ * sinZeta * cosTheta;
+    const m01 = -cosZ * sinZeta - sinZ * cosZeta * cosTheta;
+    const m02 = sinZ * sinTheta;
+    
+    const m10 = sinZ * cosZeta + cosZ * sinZeta * cosTheta;
+    const m11 = -sinZ * sinZeta + cosZ * cosZeta * cosTheta;
+    const m12 = -cosZ * sinTheta;
+    
+    const m20 = sinZeta * sinTheta;
+    const m21 = cosZeta * sinTheta;
+    const m22 = cosTheta;
+    
+    const x = Math.cos(decRad) * Math.cos(raRad);
+    const y = Math.cos(decRad) * Math.sin(raRad);
+    const z_val = Math.sin(decRad);
+    
+    const x2 = m00 * x + m01 * y + m02 * z_val;
+    const y2 = m10 * x + m11 * y + m12 * z_val;
+    const z2 = m20 * x + m21 * y + m22 * z_val;
+    
+    const newDec = Math.asin(z2) * (180 / Math.PI);
+    let newRa = Math.atan2(y2, x2) * (12 / Math.PI);
+    if (newRa < 0) newRa += 24;
+    
+    return { ra: newRa, dec: newDec };
+  }
+  
+  _raySphereIntersection(rayOrigin, rayDir, sphereCenter, sphereRadius) {
+    const oc = [
+      rayOrigin[0] - sphereCenter[0],
+      rayOrigin[1] - sphereCenter[1],
+      rayOrigin[2] - sphereCenter[2]
+    ];
+    
+    const a = rayDir[0] * rayDir[0] + rayDir[1] * rayDir[1] + rayDir[2] * rayDir[2];
+    const b = 2 * (oc[0] * rayDir[0] + oc[1] * rayDir[1] + oc[2] * rayDir[2]);
+    const c = (oc[0] * oc[0] + oc[1] * oc[1] + oc[2] * oc[2]) - sphereRadius * sphereRadius;
+    
+    const discriminant = b * b - 4 * a * c;
+    
+    if (discriminant < 0) return null;
+    
+    const t = (-b - Math.sqrt(discriminant)) / (2 * a);
+    return t > 0 ? t : null;
+  }
+  
+  _showPopup(target, x, y) {
+    const popup = document.getElementById('infoPopup');
+    const title = document.getElementById('popupTitle');
+    const body = document.getElementById('popupBody');
+    
+    this.popup.visible = true;
+    this.popup.target = target;
+    
+    popup.style.display = 'block';
+    popup.classList.remove('info-popup-star', 'info-popup-planet');
+    
+    let html = '';
+    
+    if (target.type === 'star') {
+      const star = target.data;
+      popup.classList.add('info-popup-star');
+      title.textContent = star.name || '恒星 ' + star.hip;
+      
+      const raStr = `${Math.floor(star.ra)}h ${Math.floor((star.ra % 1) * 60)}m`;
+      const decStr = `${star.dec >= 0 ? '+' : ''}${star.dec.toFixed(2)}°`;
+      
+      html = `
+        <div class="info-popup-row">
+          <span class="info-popup-label">类型</span>
+          <span class="info-popup-type">恒星</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">视星等</span>
+          <span class="info-popup-value">${star.mag.toFixed(2)}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">赤经 RA</span>
+          <span class="info-popup-value">${raStr}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">赤纬 Dec</span>
+          <span class="info-popup-value">${decStr}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">光谱型</span>
+          <span class="info-popup-value">${star.spect || '未知'}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">HIP编号</span>
+          <span class="info-popup-value">${star.hip}</span>
+        </div>
+      `;
+    } else if (target.type === 'planet') {
+      const planet = target.data;
+      popup.classList.add('info-popup-planet');
+      title.textContent = planet.name + ' (' + planet.latin + ')';
+      
+      const raStr = `${Math.floor(planet.ra)}h ${Math.floor((planet.ra % 1) * 60)}m`;
+      const decStr = `${planet.dec >= 0 ? '+' : ''}${planet.dec.toFixed(2)}°`;
+      const distStr = planet.distance.toFixed(3) + ' AU';
+      const radiusStr = planet.radius.toLocaleString() + ' km';
+      
+      let magStr = '';
+      if (planet.id === 'mercury') magStr = '-0.2 ~ 5.5';
+      else if (planet.id === 'venus') magStr = '-4.9 ~ -3.8';
+      else if (planet.id === 'mars') magStr = '-2.9 ~ 1.8';
+      else if (planet.id === 'jupiter') magStr = '-2.9 ~ -1.6';
+      else if (planet.id === 'saturn') magStr = '-0.6 ~ 0.5';
+      else if (planet.id === 'uranus') magStr = '5.4 ~ 6.0';
+      else if (planet.id === 'neptune') magStr = '7.7 ~ 8.0';
+      
+      html = `
+        <div class="info-popup-row">
+          <span class="info-popup-label">类型</span>
+          <span class="info-popup-type">${planet.type}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">视星等</span>
+          <span class="info-popup-value">${magStr}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">赤经 RA</span>
+          <span class="info-popup-value">${raStr}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">赤纬 Dec</span>
+          <span class="info-popup-value">${decStr}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">日心距离</span>
+          <span class="info-popup-value">${distStr}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">行星半径</span>
+          <span class="info-popup-value">${radiusStr}</span>
+        </div>
+        <div class="info-popup-row">
+          <span class="info-popup-label">公转周期</span>
+          <span class="info-popup-value">${planet.orbitalPeriod.toFixed(1)} 天</span>
+        </div>
+        ${planet.hasRings ? `
+        <div class="info-popup-row">
+          <span class="info-popup-label">行星环</span>
+          <span class="info-popup-value">有</span>
+        </div>` : ''}
+      `;
+    }
+    
+    body.innerHTML = html;
+    
+    const popupWidth = popup.offsetWidth;
+    const popupHeight = popup.offsetHeight;
+    
+    let left = x + 15;
+    let top = y + 15;
+    
+    if (left + popupWidth > window.innerWidth) {
+      left = x - popupWidth - 15;
+    }
+    if (top + popupHeight > window.innerHeight) {
+      top = y - popupHeight - 15;
+    }
+    if (left < 0) left = 10;
+    if (top < 0) top = 10;
+    
+    popup.style.left = left + 'px';
+    popup.style.top = top + 'px';
+  }
+  
+  _hidePopup() {
+    const popup = document.getElementById('infoPopup');
+    popup.style.display = 'none';
+    this.popup.visible = false;
+    this.popup.target = null;
+  }
+  
+  _updatePopupPosition() {
+    if (!this.popup.visible || !this.popup.target) return;
+    
+    const target = this.popup.target;
+    if (target.type === 'planet') {
+      const planet = this.planets.find(p => p.id === target.id);
+      if (planet) {
+        target.data = { ...target.data, ...planet };
+        
+        const body = document.getElementById('popupBody');
+        const raStr = `${Math.floor(planet.ra)}h ${Math.floor((planet.ra % 1) * 60)}m`;
+        const decStr = `${planet.dec >= 0 ? '+' : ''}${planet.dec.toFixed(2)}°`;
+        const distStr = planet.distance.toFixed(3) + ' AU';
+        
+        const raRow = body.querySelector('.info-popup-row:nth-child(3) .info-popup-value');
+        const decRow = body.querySelector('.info-popup-row:nth-child(4) .info-popup-value');
+        const distRow = body.querySelector('.info-popup-row:nth-child(5) .info-popup-value');
+        
+        if (raRow) raRow.textContent = raStr;
+        if (decRow) decRow.textContent = decStr;
+        if (distRow) distRow.textContent = distStr;
+      }
+    }
   }
   
   _animate(timestamp) {

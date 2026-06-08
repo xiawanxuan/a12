@@ -103,6 +103,59 @@ const LINE_FRAGMENT_SHADER = `#version 300 es
   }
 `;
 
+const PLANET_VERTEX_SHADER = `#version 300 es
+  in vec3 aPosition;
+  in vec3 aColor;
+  in float aSize;
+  
+  uniform mat4 uProjection;
+  uniform mat4 uView;
+  uniform float uPointScale;
+  
+  out vec3 vColor;
+  out float vSize;
+  
+  void main() {
+    vec4 viewPos = uView * vec4(aPosition, 1.0);
+    gl_Position = uProjection * viewPos;
+    
+    gl_PointSize = aSize * uPointScale * 8.0;
+    
+    vColor = aColor;
+    vSize = aSize;
+  }
+`;
+
+const PLANET_FRAGMENT_SHADER = `#version 300 es
+  precision highp float;
+  
+  in vec3 vColor;
+  in float vSize;
+  out vec4 outColor;
+  
+  void main() {
+    vec2 coord = gl_PointCoord - vec2(0.5);
+    float dist = length(coord);
+    
+    if (dist > 0.5) {
+      discard;
+    }
+    
+    vec3 color = vColor;
+    
+    float core = 1.0 - smoothstep(0.0, 0.3, dist);
+    float glow = 1.0 - smoothstep(0.2, 0.5, dist);
+    
+    float intensity = core * 1.2 + glow * 0.5;
+    
+    vec3 finalColor = color * intensity;
+    
+    float alpha = 1.0 - smoothstep(0.0, 0.5, dist);
+    
+    outColor = vec4(finalColor, alpha);
+  }
+`;
+
 export class WebGLRenderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -110,6 +163,7 @@ export class WebGLRenderer {
     
     this.starProgram = null;
     this.lineProgram = null;
+    this.planetProgram = null;
     
     this.starVao = null;
     this.starPositionBuffer = null;
@@ -119,6 +173,16 @@ export class WebGLRenderer {
     
     this.lineVaos = [];
     this.lineData = [];
+    
+    this.planetVao = null;
+    this.planetPositionBuffer = null;
+    this.planetColorBuffer = null;
+    this.planetSizeBuffer = null;
+    this.planetCount = 0;
+    this.planetData = [];
+    
+    this.orbitVaos = [];
+    this.orbitData = [];
     
     this.projectionMatrix = null;
     this.viewMatrix = null;
@@ -165,8 +229,10 @@ export class WebGLRenderer {
     
     this.starProgram = this._createProgram(STAR_VERTEX_SHADER, STAR_FRAGMENT_SHADER);
     this.lineProgram = this._createProgram(LINE_VERTEX_SHADER, LINE_FRAGMENT_SHADER);
+    this.planetProgram = this._createProgram(PLANET_VERTEX_SHADER, PLANET_FRAGMENT_SHADER);
     
     this._setupStarBuffers();
+    this._setupPlanetBuffers();
     
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -237,6 +303,102 @@ export class WebGLRenderer {
     gl.vertexAttribPointer(magLoc, 1, gl.FLOAT, false, 0, 0);
     
     gl.bindVertexArray(null);
+  }
+  
+  _setupPlanetBuffers() {
+    const gl = this.gl;
+    
+    this.planetVao = gl.createVertexArray();
+    gl.bindVertexArray(this.planetVao);
+    
+    const positionLoc = gl.getAttribLocation(this.planetProgram, 'aPosition');
+    this.planetPositionBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.planetPositionBuffer);
+    gl.enableVertexAttribArray(positionLoc);
+    gl.vertexAttribPointer(positionLoc, 3, gl.FLOAT, false, 0, 0);
+    
+    const colorLoc = gl.getAttribLocation(this.planetProgram, 'aColor');
+    this.planetColorBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.planetColorBuffer);
+    gl.enableVertexAttribArray(colorLoc);
+    gl.vertexAttribPointer(colorLoc, 3, gl.FLOAT, false, 0, 0);
+    
+    const sizeLoc = gl.getAttribLocation(this.planetProgram, 'aSize');
+    this.planetSizeBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.planetSizeBuffer);
+    gl.enableVertexAttribArray(sizeLoc);
+    gl.vertexAttribPointer(sizeLoc, 1, gl.FLOAT, false, 0, 0);
+    
+    gl.bindVertexArray(null);
+  }
+  
+  setPlanetData(planets) {
+    const gl = this.gl;
+    
+    this.planetCount = planets.length;
+    this.planetData = planets;
+    
+    const positions = new Float32Array(planets.length * 3);
+    const colors = new Float32Array(planets.length * 3);
+    const sizes = new Float32Array(planets.length);
+    
+    planets.forEach((planet, i) => {
+      positions[i * 3] = planet.x;
+      positions[i * 3 + 1] = planet.y;
+      positions[i * 3 + 2] = planet.z;
+      
+      colors[i * 3] = planet.color[0];
+      colors[i * 3 + 1] = planet.color[1];
+      colors[i * 3 + 2] = planet.color[2];
+      
+      sizes[i] = planet.size;
+    });
+    
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.planetPositionBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);
+    
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.planetColorBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, colors, gl.DYNAMIC_DRAW);
+    
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.planetSizeBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, sizes, gl.DYNAMIC_DRAW);
+  }
+  
+  addOrbit(points, color, lineWidth = 1) {
+    const gl = this.gl;
+    
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    
+    const positionLoc = gl.getAttribLocation(this.lineProgram, 'aPosition');
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(positionLoc);
+    gl.vertexAttribPointer(positionLoc, 3, gl.FLOAT, false, 0, 0);
+    
+    gl.bindVertexArray(null);
+    
+    const orbitInfo = {
+      vao,
+      buffer,
+      count: points.length / 3,
+      color,
+      lineWidth
+    };
+    
+    this.orbitVaos.push(vao);
+    this.orbitData.push(orbitInfo);
+    
+    return this.orbitData.length - 1;
+  }
+  
+  clearOrbits() {
+    const gl = this.gl;
+    this.orbitVaos.forEach(vao => gl.deleteVertexArray(vao));
+    this.orbitData.forEach(info => gl.deleteBuffer(info.buffer));
+    this.orbitVaos = [];
+    this.orbitData = [];
   }
   
   setStarData(positions, colors, mags) {
@@ -343,6 +505,14 @@ export class WebGLRenderer {
     }
     
     this._renderLines(options);
+    
+    if (options.showOrbits !== false) {
+      this._renderOrbits();
+    }
+    
+    if (options.showPlanets !== false) {
+      this._renderPlanets();
+    }
   }
   
   _renderStars() {
@@ -398,11 +568,64 @@ export class WebGLRenderer {
     gl.bindVertexArray(null);
   }
   
+  _renderPlanets() {
+    const gl = this.gl;
+    
+    if (!this.planetCount || !this.planetProgram || !this.planetVao) return;
+    
+    gl.useProgram(this.planetProgram);
+    gl.bindVertexArray(this.planetVao);
+    
+    const projectionLoc = gl.getUniformLocation(this.planetProgram, 'uProjection');
+    gl.uniformMatrix4fv(projectionLoc, false, this.projectionMatrix);
+    
+    const viewLoc = gl.getUniformLocation(this.planetProgram, 'uView');
+    gl.uniformMatrix4fv(viewLoc, false, this.viewMatrix);
+    
+    const scaleLoc = gl.getUniformLocation(this.planetProgram, 'uPointScale');
+    gl.uniform1f(scaleLoc, this.pointScale);
+    
+    gl.drawArrays(gl.POINTS, 0, this.planetCount);
+    
+    gl.bindVertexArray(null);
+  }
+  
+  _renderOrbits() {
+    const gl = this.gl;
+    
+    if (!this.lineProgram || this.orbitData.length === 0) return;
+    
+    gl.useProgram(this.lineProgram);
+    
+    const projectionLoc = gl.getUniformLocation(this.lineProgram, 'uProjection');
+    gl.uniformMatrix4fv(projectionLoc, false, this.projectionMatrix);
+    
+    const viewLoc = gl.getUniformLocation(this.lineProgram, 'uView');
+    gl.uniformMatrix4fv(viewLoc, false, this.viewMatrix);
+    
+    const colorLoc = gl.getUniformLocation(this.lineProgram, 'uColor');
+    
+    this.orbitData.forEach(orbitInfo => {
+      if (!orbitInfo.vao) return;
+      
+      gl.bindVertexArray(orbitInfo.vao);
+      gl.uniform4fv(colorLoc, orbitInfo.color);
+      gl.lineWidth(orbitInfo.lineWidth);
+      gl.drawArrays(gl.LINE_LOOP, 0, orbitInfo.count);
+    });
+    
+    gl.bindVertexArray(null);
+  }
+  
   getCanvas() {
     return this.canvas;
   }
   
   getGL() {
     return this.gl;
+  }
+  
+  getPlanetData() {
+    return this.planetData;
   }
 }
